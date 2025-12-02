@@ -240,7 +240,7 @@ std::unique_ptr<MetadataBuilder> MetadataBuilder::NewForUpdate(const IPartitionO
     return New(*metadata.get(), &opener);
 }
 
-MetadataBuilder::MetadataBuilder() {
+MetadataBuilder::MetadataBuilder() : auto_slot_suffixing_(false) {
     memset(&geometry_, 0, sizeof(geometry_));
     geometry_.magic = LP_METADATA_GEOMETRY_MAGIC;
     geometry_.struct_size = sizeof(geometry_);
@@ -851,6 +851,9 @@ std::unique_ptr<LpMetadata> MetadataBuilder::Export() {
     // Assign this early so the extent table can read it.
     for (const auto& block_device : block_devices_) {
         metadata->block_devices.emplace_back(block_device);
+        if (auto_slot_suffixing_) {
+            metadata->block_devices.back().flags |= LP_BLOCK_DEVICE_SLOT_SUFFIXED;
+        }
     }
 
     std::map<std::string, size_t> group_indices;
@@ -860,6 +863,9 @@ std::unique_ptr<LpMetadata> MetadataBuilder::Export() {
         if (group->name().size() > sizeof(out.name)) {
             LERROR << "Partition group name is too long: " << group->name();
             return nullptr;
+        }
+        if (auto_slot_suffixing_ && group->name() != kDefaultGroup) {
+            out.flags |= LP_GROUP_SLOT_SUFFIXED;
         }
         strncpy(out.name, group->name().c_str(), sizeof(out.name));
         out.maximum_size = group->maximum_size();
@@ -892,6 +898,9 @@ std::unique_ptr<LpMetadata> MetadataBuilder::Export() {
         part.first_extent_index = static_cast<uint32_t>(metadata->extents.size());
         part.num_extents = static_cast<uint32_t>(partition->extents().size());
         part.attributes = partition->attributes();
+        if (auto_slot_suffixing_) {
+            part.attributes |= LP_PARTITION_ATTR_SLOT_SUFFIXED;
+        }
 
         auto iter = group_indices.find(partition->group_name());
         if (iter == group_indices.end()) {
@@ -1186,6 +1195,10 @@ bool MetadataBuilder::ImportPartition(const LpMetadata& metadata,
         return false;
     }
     return true;
+}
+
+void MetadataBuilder::SetAutoSlotSuffixing() {
+    auto_slot_suffixing_ = true;
 }
 
 void MetadataBuilder::SetVirtualABDeviceFlag() {
